@@ -105,7 +105,13 @@ function jwsDecode(jwsSig, opts) {
 }
 
 function SignStream(opts) {
-  const secret = opts.secret||opts.privateKey||opts.key;
+  var secret = opts.secret;
+  secret = secret == null ? opts.privateKey : secret;
+  secret = secret == null ? opts.key : secret;
+  if (/^hs/i.test(opts.header && opts.header.alg) === true && secret == null &&
+      ('secret' in opts || 'privateKey' in opts || 'key' in opts)) {
+    throw new TypeError('secret must be a string or buffer or a KeyObject');
+  }
   const secretStream = new DataStream(secret);
   this.readable = true;
   this.header = opts.header;
@@ -123,6 +129,9 @@ function SignStream(opts) {
 }
 util.inherits(SignStream, Stream);
 SignStream.prototype.sign = function sign() {
+  if (/^hs/i.test(this.header && this.header.alg) === true && !this.secret.provided) {
+    throw new TypeError('secret must be a string or buffer or a KeyObject');
+  }
   const signature = jwsSign({
     header: this.header,
     payload: this.payload.buffer,
@@ -137,7 +146,13 @@ SignStream.prototype.sign = function sign() {
 
 function VerifyStream(opts) {
   opts = opts || {};
-  const secretOrKey = opts.secret||opts.publicKey||opts.key;
+  var secretOrKey = opts.secret;
+  secretOrKey = secretOrKey == null ? opts.publicKey : secretOrKey;
+  secretOrKey = secretOrKey == null ? opts.key : secretOrKey;
+  if (/^hs/i.test(opts.algorithm) === true && secretOrKey == null &&
+      ('secret' in opts || 'publicKey' in opts || 'key' in opts)) {
+    throw new TypeError('secret must be a string or buffer or a KeyObject');
+  }
   const secretStream = new DataStream(secretOrKey);
   this.readable = true;
   this.algorithm = opts.algorithm;
@@ -155,6 +170,9 @@ function VerifyStream(opts) {
 }
 util.inherits(VerifyStream, Stream);
 VerifyStream.prototype.verify = function verify() {
+  if (/^hs/i.test(this.algorithm) === true && !this.secret.provided) {
+    throw new TypeError('secret must be a string or buffer or a KeyObject');
+  }
   const valid = jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer);
   const obj = jwsDecode(this.signature.buffer);
   this.emit('done', valid, obj);
@@ -168,6 +186,7 @@ function DataStream(data) {
   this.buffer = Buffer(data||0);
   this.writable = true;
   this.readable = true;
+  this.provided = (data != null);
   if (!data)
     return this;
   if (typeof data.pipe === 'function')
@@ -185,11 +204,13 @@ function DataStream(data) {
 util.inherits(DataStream, Stream);
 
 DataStream.prototype.write = function write(data) {
+  this.provided = true;
   this.buffer = Buffer.concat([this.buffer, Buffer(data)]);
   this.emit('data', data);
 };
 
 DataStream.prototype.end = function end(data) {
+  this.provided = true;
   if (data)
     this.write(data);
   this.emit('end', data);

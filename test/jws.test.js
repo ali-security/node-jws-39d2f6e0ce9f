@@ -298,3 +298,238 @@ test('jws.isValid', function (t) {
   t.same(jws.isValid(valid), true);
   t.end();
 });
+
+test('Streaming sign: HMAC with empty secret buffer', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = Buffer(0);
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    secret: secret
+  });
+  dataStream.pipe(sig.payload);
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.end();
+  }).sign();
+});
+
+test('Streaming sign: HMAC with empty secret string', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = '';
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    secret: secret
+  });
+  dataStream.pipe(sig.payload);
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.end();
+  }).sign();
+});
+
+test('Streaming sign: HMAC with undefined secret', function (t) {
+  try {
+    jws.createSign({
+      header: { alg: 'HS256' },
+      secret: undefined
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming sign: HMAC with null secret', function (t) {
+  try {
+    jws.createSign({
+      header: { alg: 'HS256' },
+      secret: null
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming verify: HMAC with empty secret buffer', function (t) {
+  const secret = Buffer(0);
+  jws.createVerify({
+    signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+    algorithm: 'HS256',
+    secret: secret
+  }).on('done', function (valid, decoded) {
+    t.true(valid);
+    t.same(decoded.payload, readfile('data.txt'));
+    t.end();
+  }).verify();
+});
+
+test('Streaming verify: HMAC with empty secret string', function (t) {
+  const secret = '';
+  jws.createVerify({
+    signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+    algorithm: 'HS256',
+    secret: secret
+  }).on('done', function (valid, decoded) {
+    t.true(valid);
+    t.same(decoded.payload, readfile('data.txt'));
+    t.end();
+  }).verify();
+});
+
+test('Streaming verify: HMAC with undefined secret', function (t) {
+  try {
+    jws.createVerify({
+      signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+      algorithm: 'HS256',
+      secret: undefined
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming verify: HMAC with null secret', function (t) {
+  try {
+    jws.createVerify({
+      signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+      algorithm: 'HS256',
+      secret: null
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming verify: HMAC token forged with an empty secret, secret lookup misses', function (t) {
+  const secrets = { 'known': 'shhhh' };
+  const forged = jws.sign({
+    header: { alg: 'HS256', kid: 'unknown' },
+    payload: 'forged',
+    secret: Buffer(0)
+  });
+  const header = jws.decode(forged).header;
+  var valid = false;
+  try {
+    var verifier = jws.createVerify({
+      algorithm: 'HS256',
+      signature: forged,
+      secret: secrets[header.kid]
+    });
+    verifier.on('done', function (result) {
+      valid = result;
+    });
+    valid = verifier.verify();
+    t.fail('should have errored');
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+  }
+  t.notOk(valid, 'forged token should not verify');
+  t.end();
+});
+
+test('Streaming sign: HMAC with the secret written after construction', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = 'shhhh';
+  const signer = jws.createSign({
+    header: { alg: 'HS256' }
+  });
+  signer.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.same(jws.decode(signature).payload, readfile('data.txt'), 'got all the data');
+    t.end();
+  });
+  dataStream.pipe(signer.payload);
+  signer.secret.end(secret);
+});
+
+test('Streaming sign: HMAC with the secret piped after construction', function (t) {
+  const secretStream = readstream('data.txt');
+  const secret = readfile('data.txt');
+  const signer = jws.createSign({
+    header: { alg: 'HS256' }
+  });
+  signer.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.same(jws.decode(signature).payload, 'oh hey', 'got all the data');
+    t.end();
+  });
+  secretStream.pipe(signer.secret);
+  signer.payload.end('oh hey');
+});
+
+test('Streaming verify: HMAC with the secret written after construction', function (t) {
+  const secret = 'shhhh';
+  const signature = jws.sign({
+    header: { alg: 'HS256' },
+    payload: readfile('data.txt'),
+    secret: secret
+  });
+  const verifier = jws.createVerify({
+    algorithm: 'HS256',
+    signature: signature
+  });
+  verifier.on('done', function (valid, decoded) {
+    t.ok(valid, 'should verify');
+    t.same(decoded.payload, readfile('data.txt'));
+    t.end();
+  });
+  verifier.secret.end(secret);
+});
+
+test('Streaming sign: HMAC with no secret option and no secret ever supplied', function (t) {
+  const signer = jws.createSign({
+    header: { alg: 'HS256' },
+    payload: 'forged'
+  });
+  var signature;
+  try {
+    signature = signer.sign();
+    t.fail('should have errored');
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+  }
+  t.notOk(signature, 'no signature should be produced');
+  t.end();
+});
+
+test('Streaming verify: HMAC with no secret option and no secret ever supplied', function (t) {
+  const forged = jws.sign({
+    header: { alg: 'HS256' },
+    payload: 'forged',
+    secret: Buffer(0)
+  });
+  const verifier = jws.createVerify({
+    algorithm: 'HS256',
+    signature: forged
+  });
+  var valid = false;
+  verifier.on('done', function (result) {
+    valid = result;
+  });
+  try {
+    valid = verifier.verify();
+    t.fail('should have errored');
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+  }
+  t.notOk(valid, 'forged token should not verify');
+  t.end();
+});
